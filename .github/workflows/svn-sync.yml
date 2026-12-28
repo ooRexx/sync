@@ -5,6 +5,11 @@ on:
     - cron: '0 * * * *'
   workflow_dispatch:
 
+env:
+  # The branches to mirror besides trunk, separated by spaces: main/branches/<name>/trunk
+  # in SVN becomes the branch <name> in git.
+  BRANCHES: 5.3.0
+
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -53,6 +58,28 @@ jobs:
         working-directory: repo
         run: git update-ref refs/heads/master refs/remotes/git-svn
 
-      - name: Push
+      - name: Push master
         working-directory: repo
         run: git push origin master
+
+      # After master is pushed, so that a problem with a branch never holds it up.
+      - name: Fetch branches from SVN
+        working-directory: repo
+        run: |
+          for name in $BRANCHES; do
+            git config --add svn-remote.svn.fetch "main/branches/$name/trunk:refs/remotes/svn/$name"
+            if git show-ref --verify --quiet "refs/heads/$name"; then
+              git update-ref "refs/remotes/svn/$name" "refs/heads/$name"
+            fi
+          done
+          git svn fetch
+          for name in $BRANCHES; do
+            git update-ref "refs/heads/$name" "refs/remotes/svn/$name"
+          done
+
+      - name: Push branches
+        working-directory: repo
+        run: |
+          for name in $BRANCHES; do
+            git push origin "refs/heads/$name"
+          done
