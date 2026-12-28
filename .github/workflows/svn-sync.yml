@@ -5,10 +5,26 @@ on:
     - cron: '0 * * * *'
   workflow_dispatch:
 
+# The first import of old branches can take longer than the hour between two runs.
+concurrency:
+  group: svn-sync
+
 env:
-  # The branches to mirror besides trunk, separated by spaces: main/branches/<name>/trunk
-  # in SVN becomes the branch <name> in git.
-  BRANCHES: 5.3.0
+  # The directories under main/ in SVN to mirror besides trunk. Each becomes the git branch
+  # of its last part: branches/5.3.0 is 5.3.0. When a release moves from branches/ to
+  # releases/, change its entry here too.
+  BRANCHES: >-
+    branches/5.3.0
+    releases/5.2.0
+    releases/5.1.0
+    releases/5.0.0
+    releases/4.2.0
+    releases/4.1.3
+    releases/4.1.2
+    releases/4.1.1
+    releases/4.1.0
+    releases/4.0.1
+    releases/4.0.0
 
 jobs:
   sync:
@@ -62,24 +78,19 @@ jobs:
         working-directory: repo
         run: git push origin master
 
-      # After master is pushed, so that a problem with a branch never holds it up.
-      - name: Fetch branches from SVN
+      # After master is pushed, so that a problem with a branch never holds it up. Each branch
+      # is pushed as soon as it is fetched, so that a run that fails keeps those it has done.
+      - name: Mirror branches
         working-directory: repo
         run: |
-          for name in $BRANCHES; do
-            git config --add svn-remote.svn.fetch "main/branches/$name/trunk:refs/remotes/svn/$name"
+          for path in $BRANCHES; do
+            name=${path##*/}
+            git config "svn-remote.$name.url" https://svn.code.sf.net/p/oorexx/code-0
+            git config "svn-remote.$name.fetch" "main/$path/trunk:refs/remotes/svn/$name"
             if git show-ref --verify --quiet "refs/heads/$name"; then
               git update-ref "refs/remotes/svn/$name" "refs/heads/$name"
             fi
-          done
-          git svn fetch
-          for name in $BRANCHES; do
+            git svn fetch --log-window-size=2000 "$name"
             git update-ref "refs/heads/$name" "refs/remotes/svn/$name"
-          done
-
-      - name: Push branches
-        working-directory: repo
-        run: |
-          for name in $BRANCHES; do
             git push origin "refs/heads/$name"
           done
