@@ -76,9 +76,10 @@ jobs:
     steps:
       - name: Generate token
         id: app-token
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.APP_ID }}
+          # GitHub takes the App ID here as well as the client ID.
+          client-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           owner: ooRexx
           repositories: ${{ matrix.repo }}
@@ -92,7 +93,7 @@ jobs:
         run: git clone --bare https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/ooRexx/${{ matrix.repo }}.git repo
 
       - name: Restore SVN metadata cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: repo/svn
           # Cache entries are immutable, so save under a fresh key each run and
