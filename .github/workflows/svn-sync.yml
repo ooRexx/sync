@@ -109,10 +109,22 @@ jobs:
           if git show-ref --verify --quiet refs/heads/master; then
             git update-ref refs/remotes/git-svn refs/heads/master
           fi
+          # SourceForge can drop a connection during a long import. A fetch goes on from the
+          # last revision it has, so it is tried again.
+          cat > ../svn-fetch <<'EOF'
+          #!/bin/sh
+          for try in 1 2 3 4 5; do
+            git svn fetch "$@" && exit 0
+            echo "git svn fetch failed, try $try of 5"
+            [ "$try" = 5 ] || sleep 60
+          done
+          exit 1
+          EOF
+          chmod +x ../svn-fetch
 
       - name: Fetch from SVN
         working-directory: repo
-        run: git svn fetch
+        run: ../svn-fetch
 
       - name: Update master
         working-directory: repo
@@ -135,7 +147,7 @@ jobs:
             if git show-ref --verify --quiet "refs/heads/$name"; then
               git update-ref "refs/remotes/svn/$name" "refs/heads/$name"
             fi
-            git svn fetch --log-window-size=2000 "$name"
+            ../svn-fetch --log-window-size=2000 "$name"
             git update-ref "refs/heads/$name" "refs/remotes/svn/$name"
             git push origin "refs/heads/$name"
           done
