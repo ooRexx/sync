@@ -9,26 +9,67 @@ on:
 concurrency:
   group: svn-sync
 
-env:
-  # The directories under main/ in SVN to mirror besides trunk. Each becomes the git branch
-  # of its last part: branches/5.3.0 is 5.3.0. When a release moves from branches/ to
-  # releases/, change its entry here too.
-  BRANCHES: >-
-    branches/5.3.0
-    releases/5.2.0
-    releases/5.1.0
-    releases/5.0.0
-    releases/4.2.0
-    releases/4.1.3
-    releases/4.1.2
-    releases/4.1.1
-    releases/4.1.0
-    releases/4.0.1
-    releases/4.0.0
-
 jobs:
   sync:
     runs-on: ubuntu-latest
+    strategy:
+      # A problem with one repository does not stop the others.
+      fail-fast: false
+      matrix:
+        # Each repository mirrors one top-level directory of SVN: its trunk as master, and the
+        # directories under `branches` as the git branch of their version. Some releases have
+        # their files in a trunk directory and some do not, so each is written in full. When a
+        # release moves from branches/ to releases/, change its entry here too.
+        include:
+          - repo: ooRexx
+            svn: main
+            branches: >-
+              branches/5.3.0/trunk
+              releases/5.2.0/trunk
+              releases/5.1.0/trunk
+              releases/5.0.0/trunk
+              releases/4.2.0/trunk
+              releases/4.1.3/trunk
+              releases/4.1.2/trunk
+              releases/4.1.1/trunk
+              releases/4.1.0/trunk
+              releases/4.0.1/trunk
+              releases/4.0.0/trunk
+          - repo: test
+            svn: test
+            branches: >-
+              branches/5.3.0/trunk
+              releases/5.2.0/trunk
+              releases/5.1.0/trunk
+              releases/5.0.0
+              branches/4.2.0/trunk
+              branches/4.1.2
+              releases/4.1.0
+              releases/4.0.1
+              releases/4.0.0
+          - repo: docs
+            svn: docs
+            branches: >-
+              branches/5.3.0/trunk
+              releases/5.2.0/trunk
+              releases/5.1.0/trunk
+              releases/5.0.0
+              releases/4.2.0/trunk
+              releases/4.1.3/trunk
+              releases/4.1.2/trunk
+              releases/4.1.1/trunk
+              releases/4.1.0/trunk
+              releases/4.0.1/trunk
+              releases/4.0.0/trunk
+          - repo: ooDialog
+            svn: ooDialog
+            branches: >-
+              releases/4.2.3/trunk
+              releases/4.2.2/trunk
+              releases/4.2.1/trunk
+              releases/4.2.0/trunk
+              releases/4.1.0/trunk
+              releases/4.0.0/trunk
     # Run in a pinned distro container so git and git-svn come from the same
     # archive and always match, independent of the runner image's git.
     container: ubuntu:26.04
@@ -40,7 +81,7 @@ jobs:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           owner: ooRexx
-          repositories: ooRexx
+          repositories: ${{ matrix.repo }}
 
       - name: Install git-svn
         run: |
@@ -48,7 +89,7 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates git git-svn zstd
 
       - name: Clone mirror repo
-        run: git clone --bare https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/ooRexx/ooRexx.git repo
+        run: git clone --bare https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/ooRexx/${{ matrix.repo }}.git repo
 
       - name: Restore SVN metadata cache
         uses: actions/cache@v4
@@ -56,15 +97,18 @@ jobs:
           path: repo/svn
           # Cache entries are immutable, so save under a fresh key each run and
           # restore the most recent one by prefix.
-          key: git-svn-metadata-${{ github.run_id }}
-          restore-keys: git-svn-metadata
+          key: git-svn-metadata-${{ matrix.repo }}-${{ github.run_id }}
+          restore-keys: git-svn-metadata-${{ matrix.repo }}-
 
       - name: Configure git-svn
         working-directory: repo
         run: |
           git config svn-remote.svn.url https://svn.code.sf.net/p/oorexx/code-0
-          git config svn-remote.svn.fetch main/trunk:refs/remotes/git-svn
-          git update-ref refs/remotes/git-svn refs/heads/master
+          git config svn-remote.svn.fetch ${{ matrix.svn }}/trunk:refs/remotes/git-svn
+          # A new repository has no master yet, and its first run imports everything.
+          if git show-ref --verify --quiet refs/heads/master; then
+            git update-ref refs/remotes/git-svn refs/heads/master
+          fi
 
       - name: Fetch from SVN
         working-directory: repo
@@ -83,10 +127,11 @@ jobs:
       - name: Mirror branches
         working-directory: repo
         run: |
-          for path in $BRANCHES; do
-            name=${path##*/}
+          for path in ${{ matrix.branches }}; do
+            name=${path%/trunk}
+            name=${name##*/}
             git config "svn-remote.$name.url" https://svn.code.sf.net/p/oorexx/code-0
-            git config "svn-remote.$name.fetch" "main/$path/trunk:refs/remotes/svn/$name"
+            git config "svn-remote.$name.fetch" "${{ matrix.svn }}/$path:refs/remotes/svn/$name"
             if git show-ref --verify --quiet "refs/heads/$name"; then
               git update-ref "refs/remotes/svn/$name" "refs/heads/$name"
             fi
